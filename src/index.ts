@@ -1,3 +1,5 @@
+import { createRemoteJWKSet, jwtVerify } from "jose";
+
 // @ts-nocheck
 type Env = {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -5,6 +7,8 @@ type Env = {
   TURNSTILE_SITE_KEY: string;
   TURNSTILE_SECRET: string;
   ADMIN_EMAIL: string;
+  ACCESS_TEAM_DOMAIN: string;
+  ACCESS_AUD: string;
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -62,13 +66,35 @@ function sameOrigin(request: Request): boolean {
   }
 }
 
-async function isAdmin(ctx: ExecutionContext, env: Env): Promise<boolean> {
+// Cloudflare Static Assets can sit behind an internal router that does not
+// forward ctx.access. Verify the signed Access assertion at the Worker instead.
+const accessJwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
+
+async function isAdmin(request: Request, env: Env): Promise<boolean> {
   const allowedEmail = String(env.ADMIN_EMAIL || "").trim().toLowerCase();
-  if (!allowedEmail || !ctx.access) return false;
+  const teamDomain = String(env.ACCESS_TEAM_DOMAIN || "").trim().replace(/\\/+$/, "");
+  const audience = String(env.ACCESS_AUD || "").trim();
+  const assertion = request.headers.get("cf-access-jwt-assertion");
+
+  if (!allowedEmail || !teamDomain || !audience || !assertion) return false;
 
   try {
-    const identity = await ctx.access.getIdentity();
-    return String(identity?.email || "").trim().toLowerCase() === allowedEmail;
+    const issuer = teamDomain.startsWith("https://") ? teamDomain : `https://${teamDomain}`;
+    const keyUrl = new URL(`${issuer}/cdn-cgi/access/certs`);
+    let jwks = accessJwksCache.get(issuer);
+    if (!jwks) {
+      jwks = createRemoteJWKSet(keyUrl);
+      accessJwksCache.set(issuer, jwks);
+    }
+
+    const { payload } = await jwtVerify(assertion, jwks, {
+      issuer,
+      audience,
+      algorithms: ["RS256"]
+    });
+
+    return typeof payload.email === "string" &&
+      payload.email.trim().toLowerCase() === allowedEmail;
   } catch {
     return false;
   }
@@ -300,7 +326,7 @@ export default {
       // Cloudflare Access must protect /admin* at the edge. ctx.access is checked again here,
       // and the email must match the configured ADMIN_EMAIL secret.
       if (path.startsWith("/admin")) {
-        if (!(await isAdmin(ctx, env))) {
+        if (!(await isAdmin(request, env))) {
           return new Response("Private admin area. Sign in with the authorized email.", {
             status: 403,
             headers: {
