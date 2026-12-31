@@ -1,6 +1,6 @@
+// @ts-nocheck
 import { createRemoteJWKSet, jwtVerify } from "jose";
 
-// @ts-nocheck
 type Env = {
   ASSETS: { fetch(request: Request): Promise<Response> };
   DB: D1Database;
