@@ -22,7 +22,9 @@ export default defineConfig({
       DB: bindings.d1({ name: "doplk-chat" }),
       TURNSTILE_SITE_KEY: bindings.secret(),
       TURNSTILE_SECRET: bindings.secret(),
-      ADMIN_EMAIL: bindings.secret()
+      ADMIN_EMAIL: bindings.secret(),
+      ACCESS_TEAM_DOMAIN: bindings.secret(),
+      ACCESS_AUD: bindings.secret()
     }
   }
 });
