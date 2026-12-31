@@ -6,8 +6,8 @@ This project uses Cloudflare Workers + Static Assets + D1. It does not use Verce
 
 - Node.js 22.19.0 or newer.
 - A Cloudflare account.
-- Cloudflare Zero Trust / Access enabled for the private inbox.
-- A Turnstile widget for the public chat domain.
+- Cloudflare Zero Trust / Access for the private inbox.
+- A Turnstile widget for the public chat hostname.
 
 Install the current Cloudflare CLI:
 
@@ -15,27 +15,21 @@ Install the current Cloudflare CLI:
 npm install --global cf@latest
 ~~~
 
-Install project dependencies:
+Install this project's dependencies:
 
 ~~~sh
 npm install
 ~~~
 
-## 2. Create the D1 database
+## 2. Create D1 and apply the schema
 
-Run:
+Create the database:
 
 ~~~sh
 cf d1 create --name doplk-chat
 ~~~
 
-Copy the database UUID from the result. Open \`cloudflare.config.ts\` and change:
-
-~~~ts
-DB: bindings.d1({ name: "doplk-chat" }),
-~~~
-
-to:
+Copy the database UUID from the result. In `cloudflare.config.ts`, set the D1 binding to that UUID:
 
 ~~~ts
 DB: bindings.d1({
@@ -44,38 +38,61 @@ DB: bindings.d1({
 }),
 ~~~
 
-Do not leave the example text in the config. Then apply the initial schema:
+Apply the initial schema to the remote D1 database:
 
 ~~~sh
-cf d1 migrations apply YOUR_D1_DATABASE_UUID
+cf d1 migrations apply PASTE_THE_D1_DATABASE_UUID_HERE --dir ./migrations
 ~~~
 
-This creates the \`threads\` and \`messages\` tables.
+This creates the `threads` and `messages` tables. Keep the UUID; the Worker config needs it.
 
-## 3. Create a Turnstile widget
+## 3. First deployment (to get the workers.dev hostname)
 
-Create a Turnstile widget in the Cloudflare dashboard. Add your final Worker hostname to its allowed hostnames. The default URL will be:
+Deploy the Worker once:
+
+~~~sh
+npm run deploy
+~~~
+
+Cloudflare prints a URL similar to:
 
 ~~~text
 https://doplk.YOUR_WORKERS_SUBDOMAIN.workers.dev
 ~~~
 
-The widget action used by the site is \`send_message\`.
+The site can load at this stage, but sending messages and opening the admin panel remain unavailable until the secrets and Access policy are configured below.
 
-After creating the widget, save these values as Worker secrets. Do not put the secret key in GitHub.
+## 4. Configure Turnstile
+
+Create a Turnstile widget in the Cloudflare dashboard. Add the exact hostname from Step 3 (without `https://`) to its allowed hostnames. The widget action must be:
+
+~~~text
+send_message
+~~~
+
+Set the widget's site key and secret key as Worker secrets. Never put the secret key in GitHub:
 
 ~~~sh
 cf workers secrets update TURNSTILE_SITE_KEY --worker doplk
 cf workers secrets update TURNSTILE_SECRET --worker doplk
 ~~~
 
-The CLI prompts for each value and masks input.
+The CLI prompts for each value and masks secret input.
 
-## 4. Configure the admin identity
+## 5. Protect the private inbox with Cloudflare Access
 
-First create the Cloudflare Access application as described in Step 6. From that application, copy its **Application Audience (AUD) Tag**. Also note your Cloudflare Zero Trust team domain, for example `your-team.cloudflareaccess.com`.
+In Cloudflare Zero Trust:
 
-Save these three values as Worker secrets:
+1. Open **Access → Applications** and add a **Self-hosted** application.
+2. Set the application hostname to the Worker's exact `workers.dev` hostname from Step 3.
+3. Set the application path to `/admin*`.
+4. Add an **Allow** policy for only the email address you will use as the admin.
+5. Save the application.
+6. Open its settings and copy the **Application Audience (AUD) Tag**. Also note your Zero Trust team domain, for example `your-team.cloudflareaccess.com`.
+
+Do not protect the entire hostname: only `/admin*` should require Access, so public visitors can use the chat without signing in.
+
+Set the admin email, team domain, and Application AUD as Worker secrets:
 
 ~~~sh
 cf workers secrets update ADMIN_EMAIL --worker doplk
@@ -83,61 +100,61 @@ cf workers secrets update ACCESS_TEAM_DOMAIN --worker doplk
 cf workers secrets update ACCESS_AUD --worker doplk
 ~~~
 
-Enter the exact allowed email, team domain, and AUD tag when prompted. The Worker verifies the `Cf-Access-Jwt-Assertion` signature, issuer, audience, expiry and email before serving any admin page or admin API.
+When prompted:
+- `ADMIN_EMAIL`: the exact email in your Access Allow policy.
+- `ACCESS_TEAM_DOMAIN`: your team domain, with or without the `https://` prefix.
+- `ACCESS_AUD`: the application's AUD tag.
 
-## 5. Deploy
+The Worker independently verifies the signed `Cf-Access-Jwt-Assertion` against Cloudflare's public signing keys and checks issuer, audience, expiry, and the exact `ADMIN_EMAIL` match. This avoids relying on `ctx.access`, which is not forwarded to a Worker behind the Static Assets internal router.
 
-From the repository folder:
+## 6. Deploy the configured version
+
+After the D1 binding, migration, Turnstile, and Access secrets are ready, deploy again:
 
 ~~~sh
 npm run deploy
 ~~~
 
-Cloudflare prints the deployed \`workers.dev\` URL. The public chat is at the root URL.
+Public chat: `https://doplk.YOUR_WORKERS_SUBDOMAIN.workers.dev/`
 
-## 6. Protect the inbox with Cloudflare Access
+Private inbox: `https://doplk.YOUR_WORKERS_SUBDOMAIN.workers.dev/admin`
 
-In Cloudflare Zero Trust:
+## 7. Add your media
 
-1. Open **Access → Applications** and add a **Self-hosted** application.
-2. Set the application hostname to your Worker's \`workers.dev\` hostname.
-3. Set the application path to \`/admin*\`.
-4. Add an **Allow** policy that includes only the same exact email address stored in \`ADMIN_EMAIL\`.
-5. Save the application.
+Add the files to these exact repository paths:
 
-The \`/admin*\` path covers the panel at \`/admin\`, its scripts/styles, and the private \`/admin-api/*\` endpoints. The Worker also checks the Access identity again using \`ctx.access\` and rejects any email that does not exactly match \`ADMIN_EMAIL\`.
+- `public/media/background.mp4` — looping background video.
+- `public/media/music.mp3` — optional background music.
 
-Do not create an Access application that covers the entire hostname, or visitors will be asked to sign in to use the public chat.
+Commit and push those files, then deploy again:
 
-## 7. Media files
+~~~sh
+npm run deploy
+~~~
 
-Add your files directly to the GitHub repository in:
+The site works without either file. The video is muted and loops in the background. Audio starts only after a visitor taps **Enable music**.
 
-- \`public/media/background.mp4\`
-- \`public/media/music.mp3\`
-
-Then push the commit and deploy again. The video loops silently in the background. Visitors must tap **Enable music** before audio starts.
-
-## 8. Local development
+## Local development
 
 ~~~sh
 npm run dev
 ~~~
 
-For local chat sending, create a Turnstile widget that allows \`localhost\` and set its keys in a local \`.dev.vars\` file. Never commit that file.
+For local Turnstile testing, create a widget that also allows `localhost` and use its values in a local `.dev.vars` file. Never commit that file:
 
 ~~~text
 TURNSTILE_SITE_KEY="your-local-site-key"
 TURNSTILE_SECRET="your-local-secret-key"
 ADMIN_EMAIL="your-authorized-email"
+ACCESS_TEAM_DOMAIN="your-team.cloudflareaccess.com"
+ACCESS_AUD="your-access-application-aud-tag"
 ~~~
-
-The local admin route also requires an Access identity. Use a Cloudflare Access-protected deployed URL for admin testing.
 
 ## Security behavior
 
-- Visitor sessions are anonymous UUIDs held in that visitor's browser storage; no visitor account is created.
-- Turnstile is verified server-side for every visitor message. The server requires a successful result, the \`send_message\` action, and the current request hostname.
-- Visitor sends have a five-second per-session cooldown and a 1000-character message limit.
-- The admin UI and its API require Cloudflare Access and an exact \`ADMIN_EMAIL\` match.
-- Messages are stored in D1. A visitor can resume their own chat on the same browser/device; clearing browser storage loses that session ID.
+- Visitors get a random anonymous session ID in browser storage; no visitor account is created.
+- Visitors can resume the same conversation on the same browser/device. Clearing that browser's storage loses the session ID.
+- Every visitor message must pass server-side Turnstile Siteverify, including the expected action and hostname.
+- Visitor sends have a five-second per-session cooldown and a 1000-character limit.
+- The admin page and admin API require a valid Cloudflare Access JWT for the configured application and the exact authorized admin email.
+- Messages are stored in D1.
