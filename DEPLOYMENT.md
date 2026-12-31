@@ -71,15 +71,19 @@ cf workers secrets update TURNSTILE_SECRET --worker doplk
 
 The CLI prompts for each value and masks input.
 
-## 4. Configure the admin email
+## 4. Configure the admin identity
 
-Set the exact email address that will be allowed into the private inbox:
+First create the Cloudflare Access application as described in Step 6. From that application, copy its **Application Audience (AUD) Tag**. Also note your Cloudflare Zero Trust team domain, for example `your-team.cloudflareaccess.com`.
+
+Save these three values as Worker secrets:
 
 ~~~sh
 cf workers secrets update ADMIN_EMAIL --worker doplk
+cf workers secrets update ACCESS_TEAM_DOMAIN --worker doplk
+cf workers secrets update ACCESS_AUD --worker doplk
 ~~~
 
-Enter the same email address that will be allowed by the Cloudflare Access policy.
+Enter the exact allowed email, team domain, and AUD tag when prompted. The Worker verifies the `Cf-Access-Jwt-Assertion` signature, issuer, audience, expiry and email before serving any admin page or admin API.
 
 ## 5. Deploy
 
