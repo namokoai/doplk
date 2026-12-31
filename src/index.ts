@@ -72,7 +72,7 @@ const accessJwksCache = new Map<string, ReturnType<typeof createRemoteJWKSet>>()
 
 async function isAdmin(request: Request, env: Env): Promise<boolean> {
   const allowedEmail = String(env.ADMIN_EMAIL || "").trim().toLowerCase();
-  const teamDomain = String(env.ACCESS_TEAM_DOMAIN || "").trim().replace(/\\/+$/, "");
+  const teamDomain = String(env.ACCESS_TEAM_DOMAIN || "").trim().replace(/\/+$/, "");
   const audience = String(env.ACCESS_AUD || "").trim();
   const assertion = request.headers.get("cf-access-jwt-assertion");
 
